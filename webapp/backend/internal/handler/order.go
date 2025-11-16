@@ -65,6 +65,11 @@ func (h *OrderHandler) List(w http.ResponseWriter, r *http.Request) {
 		Total: total,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// json.Marshal でバッファリング最適化
+	if data, err := json.Marshal(resp); err == nil {
+		w.Write(data)
+	} else {
+		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+	}
 }

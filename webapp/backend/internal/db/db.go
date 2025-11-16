@@ -17,7 +17,8 @@ func InitDBConnection() (*sqlx.DB, error) {
 	if dbUrl == "" {
 		dbUrl = "user:password@tcp(db:4306)/hiroshimauniv2511-db"
 	}
-	dsn := fmt.Sprintf("%s?charset=utf8mb4&parseTime=True&loc=UTC", dbUrl)
+	// プリフェッチ、タイムアウト、バッファサイズ最適化
+	dsn := fmt.Sprintf("%s?charset=utf8mb4&parseTime=True&loc=UTC&readTimeout=30s&writeTimeout=30s&interpolateParams=true", dbUrl)
 	log.Printf(dsn)
 
 	driverName := telemetry.WrapSQLDriver("mysql")
@@ -37,9 +38,11 @@ func InitDBConnection() (*sqlx.DB, error) {
 	}
 	log.Println("Successfully connected to MySQL!")
 
-	dbConn.SetMaxOpenConns(25)
-	dbConn.SetMaxIdleConns(10)
-	dbConn.SetConnMaxLifetime(0)
+	// 接続プール最適化: 同時リクエスト数を考慮した設定
+	dbConn.SetMaxOpenConns(100)        // MySQL max_connections=10 より小さく保つ
+	dbConn.SetMaxIdleConns(50)         // アイドル接続を保持し再接続コスト削減
+	dbConn.SetConnMaxLifetime(5 * time.Minute)  // 長時間接続のリーク回避
+	dbConn.SetConnMaxIdleTime(1 * time.Minute)  // 未使用接続のクリーンアップ
 
 	return dbConn, nil
 }

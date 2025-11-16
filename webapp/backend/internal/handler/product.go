@@ -64,8 +64,13 @@ func (h *ProductHandler) List(w http.ResponseWriter, r *http.Request) {
 		Total: total,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// json.NewEncoder の代わりに json.Marshal を使用してバッファリング最適化
+	if data, err := json.Marshal(resp); err == nil {
+		w.Write(data)
+	} else {
+		http.Error(w, "Failed to encode response", http.StatusInternalServerError)
+	}
 }
 
 // 注文を作成
@@ -138,6 +143,9 @@ func (h *ProductHandler) GetImage(w http.ResponseWriter, r *http.Request) {
 		contentType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", contentType)
+	// 画像は静的なので1時間キャッシュ
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("ETag", fmt.Sprintf("\"%s\"", imagePath))
 
 	data, err := os.ReadFile(fullPath)
 	if err != nil {

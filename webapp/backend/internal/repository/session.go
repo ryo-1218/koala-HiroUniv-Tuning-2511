@@ -2,13 +2,20 @@ package repository
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 type SessionRepository struct {
-	db DBTX
+	db    DBTX
+	cache sync.Map // key:sessionID -> *sessionCacheEntry
+}
+
+type sessionCacheEntry struct {
+	userID int
+	expiry time.Time
 }
 
 func NewSessionRepository(db DBTX) *SessionRepository {
@@ -32,8 +39,18 @@ func (r *SessionRepository) Create(ctx context.Context, userBusinessID int, dura
 	return sessionIDStr, expiresAt, nil
 }
 
-// セッションIDからユーザーIDを取得
+// セッションIDからユーザーIDを取得（キャッシュ付き）
 func (r *SessionRepository) FindUserBySessionID(ctx context.Context, sessionID string) (int, error) {
+	// キャッシュチェック
+	if v, ok := r.cache.Load(sessionID); ok {
+		ce := v.(*sessionCacheEntry)
+		if time.Now().Before(ce.expiry) {
+			return ce.userID, nil
+		}
+		// 期限切れキャッシュ削除
+		r.cache.Delete(sessionID)
+	}
+
 	var userID int
 	query := `
 		SELECT 
@@ -41,9 +58,17 @@ func (r *SessionRepository) FindUserBySessionID(ctx context.Context, sessionID s
 		FROM users u
 		JOIN user_sessions s ON u.user_id = s.user_id
 		WHERE s.session_uuid = ? AND s.expires_at > ?`
-	err := r.db.GetContext(ctx, &userID, query, sessionID, time.Now())
+	now := time.Now()
+	err := r.db.GetContext(ctx, &userID, query, sessionID, now)
 	if err != nil {
 		return 0, err
 	}
+
+	// キャッシュ保存（有効期限は 30 秒に設定し認証負荷軽減）
+	r.cache.Store(sessionID, &sessionCacheEntry{
+		userID: userID,
+		expiry: now.Add(30 * time.Second),
+	})
+
 	return userID, nil
 }

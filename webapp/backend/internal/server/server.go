@@ -47,6 +47,8 @@ func NewServer() (*Server, *sqlx.DB, error) {
 	robotAuthMW := middleware.RobotAuthMiddleware(robotAPIKey)
 
 	r := chi.NewRouter()
+	// gzip 圧縮ミドルウェアを追加（JSON レスポンス圧縮で転送量削減）
+	r.Use(middleware.CompressMiddleware)
 	r.Use(otelchi.Middleware(
 		"backend-api",
 		otelchi.WithChiRoutes(r),

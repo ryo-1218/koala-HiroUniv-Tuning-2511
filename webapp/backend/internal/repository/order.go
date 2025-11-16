@@ -6,13 +6,23 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 )
 
 type OrderRepository struct {
-	db DBTX
+	db    DBTX
+	cache sync.Map // key:string -> *orderCacheEntry
+}
+
+type orderCacheEntry struct {
+	orders []model.Order
+	total  int
+	expiry time.Time
 }
 
 func NewOrderRepository(db DBTX) *OrderRepository {
@@ -66,6 +76,26 @@ func (r *OrderRepository) GetShippingOrders(ctx context.Context) ([]model.Order,
 
 // 注文履歴一覧を取得
 func (r *OrderRepository) ListOrders(ctx context.Context, userID int, req model.ListRequest) ([]model.Order, int, error) {
+	// キャッシュキー生成（userID を含める）
+	const cacheTTL = 10 * time.Second
+	cacheKey := strings.Join([]string{
+		strconv.Itoa(userID),
+		req.Search,
+		req.Type,
+		req.SortField,
+		strings.ToUpper(req.SortOrder),
+		strconv.Itoa(req.PageSize),
+		strconv.Itoa(req.Offset),
+	}, "|")
+
+	// キャッシュチェック
+	if v, ok := r.cache.Load(cacheKey); ok {
+		ce := v.(*orderCacheEntry)
+		if time.Now().Before(ce.expiry) {
+			return ce.orders, ce.total, nil
+		}
+	}
+
 	// 検索無しケースはDB側でソート+ページングを実施しメモリ整列を省略（出力順序は既存安定ソートと同等になるようtieにorder_idを明示）
 	if req.Search == "" {
 		var orderBy string
@@ -148,6 +178,10 @@ func (r *OrderRepository) ListOrders(ctx context.Context, userID int, req model.
 				ArrivedAt:     o.ArrivedAt,
 			})
 		}
+		
+		// キャッシュ保存
+		r.cache.Store(cacheKey, &orderCacheEntry{orders: orders, total: total, expiry: time.Now().Add(cacheTTL)})
+		
 		return orders, total, nil
 	}
 
@@ -237,5 +271,10 @@ func (r *OrderRepository) ListOrders(ctx context.Context, userID int, req model.
 	end := req.Offset + req.PageSize
 	if start > total { start = total }
 	if end > total { end = total }
-	return orders[start:end], total, nil
+	result := orders[start:end]
+	
+	// キャッシュ保存
+	r.cache.Store(cacheKey, &orderCacheEntry{orders: result, total: total, expiry: time.Now().Add(cacheTTL)})
+	
+	return result, total, nil
 }
