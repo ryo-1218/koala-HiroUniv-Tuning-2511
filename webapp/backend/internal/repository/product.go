@@ -70,8 +70,22 @@ func (r *ProductRepository) ListProducts(ctx context.Context, userID int, req mo
 	argsWithPaging := append([]interface{}{}, args...)
 	argsWithPaging = append(argsWithPaging, pageSize, req.Offset)
 
-	var products []model.Product
-	if err := r.db.SelectContext(ctx, &products, selectQuery, argsWithPaging...); err != nil {
+	// QueryContext を使用して prepare オーバーヘッドを回避
+	rows, err := r.db.QueryContext(ctx, selectQuery, argsWithPaging...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	products := make([]model.Product, 0, pageSize)
+	for rows.Next() {
+		var p model.Product
+		if err := rows.Scan(&p.ProductID, &p.Name, &p.Value, &p.Weight, &p.Image, &p.Description); err != nil {
+			return nil, 0, err
+		}
+		products = append(products, p)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 
